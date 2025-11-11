@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2D Projectile Motion Simulator</title>
+    <!-- Load Tailwind CSS for modern styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* General styling */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0F172A; /* Slate 900 */
+            color: #E2E8F0; /* Slate 200 */
+        }
+        /* Canvas styling to ensure responsiveness */
+        #motionCanvas {
+            border: 2px solid #334155; /* Slate 700 */
+            background-color: #1E293B; /* Slate 800 */
+            display: block;
+            width: 100%;
+            border-radius: 0.75rem; /* Rounded corners */
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        .control-input {
+            appearance: none;
+            -moz-appearance: textfield;
+            text-align: right;
+        }
+        .control-input::-webkit-inner-spin-button,
+        .control-input::-webkit-outer-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+    </style>
+</head>
+<body class="p-4 sm:p-8">
+
+    <div class="max-w-4xl mx-auto">
+        <h1 class="text-3xl font-extrabold text-white mb-6 text-center">
+            Projectile Motion Decomposition (2D)
+        </h1>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            
+            <!-- Controls Panel (Column 1) -->
+            <div id="controls" class="lg:col-span-1 bg-gray-800 p-6 rounded-xl shadow-lg h-full">
+                <h2 class="text-xl font-semibold mb-4 text-white">Initial Parameters (SI Units)</h2>
+                
+                <!-- Initial Speed -->
+                <div class="mb-4">
+                    <label for="speed" class="block text-sm font-medium mb-1">Initial Speed (V₀, m/s)</label>
+                    <input type="number" id="speed" value="40" min="1" max="100" step="1"
+                           class="control-input w-full p-2 bg-gray-700 border border-gray-600 rounded-lg focus:border-indigo-500 transition duration-150">
+                </div>
+
+                <!-- Launch Angle -->
+                <div class="mb-4">
+                    <label for="angle" class="block text-sm font-medium mb-1">Launch Angle (θ, degrees)</label>
+                    <input type="number" id="angle" value="45" min="0" max="90" step="1"
+                           class="control-input w-full p-2 bg-gray-700 border border-gray-600 rounded-lg focus:border-indigo-500 transition duration-150">
+                </div>
+                
+                <!-- Initial Height -->
+                <div class="mb-6">
+                    <label for="height" class="block text-sm font-medium mb-1">Initial Height (y₀, m)</label>
+                    <input type="number" id="height" value="5" min="0" max="50" step="1"
+                           class="control-input w-full p-2 bg-gray-700 border border-gray-600 rounded-lg focus:border-indigo-500 transition duration-150">
+                </div>
+
+                <!-- Control Buttons -->
+                <div class="flex space-x-4">
+                    <button id="startButton" class="w-1/2 py-2 rounded-lg font-bold transition duration-200 
+                        bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white">
+                        Start Simulation
+                    </button>
+                    <button id="resetButton" class="w-1/2 py-2 rounded-lg font-bold transition duration-200 
+                        bg-gray-600 hover:bg-gray-700 active:bg-gray-800 text-gray-300">
+                        Reset
+                    </button>
+                </div>
+            </div>
+
+            <!-- Simulation and Data Display (Columns 2 & 3) -->
+            <div class="lg:col-span-2 space-y-6">
+                
+                <!-- Canvas -->
+                <canvas id="motionCanvas" width="800" height="450"></canvas>
+                
+                <!-- Component Data Display -->
+                <div class="bg-gray-800 p-4 rounded-xl shadow-lg">
+                    <h2 class="text-xl font-semibold mb-3 text-white">Real-time Decomposition</h2>
+                    <div class="grid grid-cols-2 gap-4 text-center">
+                        <div class="p-3 bg-gray-700 rounded-lg">
+                            <div class="text-sm text-indigo-400 font-medium">Horizontal Velocity ($\mathbf{V_x}$)</div>
+                            <div id="vxDisplay" class="text-2xl font-mono mt-1 text-white">-</div>
+                            <div class="text-xs text-gray-400">m/s (Constant)</div>
+                        </div>
+                        <div class="p-3 bg-gray-700 rounded-lg">
+                            <div class="text-sm text-red-400 font-medium">Vertical Velocity ($\mathbf{V_y}$)</div>
+                            <div id="vyDisplay" class="text-2xl font-mono mt-1 text-white">-</div>
+                            <div class="text-xs text-gray-400">m/s (Changing)</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- Physics Constants and Simulation State ---
+        const G = 9.81; // Gravity (m/s^2)
+        const DT = 0.05; // Time step for simulation (seconds)
+        
+        let canvas, ctx;
+        let animationFrameId;
+        
+        let simRunning = false;
+        let time = 0;
+        
+        // World coordinates (m)
+        let worldX = 0; 
+        let worldY = 0; 
+        
+        // Velocity components (m/s)
+        let Vx0 = 0;
+        let Vy0 = 0;
+        let Vx = 0;
+        let Vy = 0;
+        
+        // Initial parameters from user input
+        let initialSpeed = 40;
+        let initialAngleRad = Math.PI / 4; // 45 degrees
+        let initialHeight = 5;
+
+        // Visual constants
+        const SCALE = 8; // Pixels per meter (8px = 1m)
+        const PROJECTILE_RADIUS = 0.5 * SCALE; // Projectile size in pixels
+
+        // Elements
+        const speedInput = document.getElementById('speed');
+        const angleInput = document.getElementById('angle');
+        const heightInput = document.getElementById('height');
+        const startButton = document.getElementById('startButton');
+        const resetButton = document.getElementById('resetButton');
+        const vxDisplay = document.getElementById('vxDisplay');
+        const vyDisplay = document.getElementById('vyDisplay');
+
+        // --- Utility Functions ---
+
+        /** Converts degrees to radians */
+        const degToRad = (degrees) => degrees * (Math.PI / 180);
+
+        /** Converts world coordinates (m) to canvas coordinates (px) */
+        function toCanvasX(x) {
+            return x * SCALE;
+        }
+
+        /** Converts world coordinates (m) to canvas coordinates (px), flipping Y-axis */
+        function toCanvasY(y) {
+            // y=0 (ground) maps to canvas.height
+            return canvas.height - (y * SCALE); 
+        }
+
+        // --- Initialization and Reset ---
+
+        /** Calculates initial velocity components based on inputs */
+        function calculateInitialVelocity() {
+            initialSpeed = parseFloat(speedInput.value) || 0;
+            initialAngleRad = degToRad(parseFloat(angleInput.value) || 0);
+            initialHeight = parseFloat(heightInput.value) || 0;
+
+            Vx0 = initialSpeed * Math.cos(initialAngleRad);
+            Vy0 = initialSpeed * Math.sin(initialAngleRad);
+        }
+        
+        /** Resets all simulation variables to initial state */
+        function resetSimulation() {
+            cancelAnimationFrame(animationFrameId);
+            simRunning = false;
+            time = 0;
+
+            // Recalculate based on current input values
+            calculateInitialVelocity();
+
+            worldX = 0;
+            worldY = initialHeight;
+            Vx = Vx0;
+            Vy = Vy0;
+
+            // Update UI
+            startButton.textContent = 'Start Simulation';
+            startButton.classList.remove('bg-red-600', 'hover:bg-red-700');
+            startButton.classList.add('bg-indigo-600', 'hover:bg-indigo-700');
+            
+            // Re-enable inputs
+            speedInput.disabled = false;
+            angleInput.disabled = false;
+            heightInput.disabled = false;
+
+            // Draw the initial state
+            draw();
+            updateDataDisplay();
+        }
+
+        // --- Simulation Loop Functions ---
+
+        /** Updates the physics state for one time step (DT) */
+        function update() {
+            // Horizontal: Velocity is constant
+            Vx = Vx0; 
+            worldX += Vx * DT;
+
+            // Vertical: Velocity changes due to gravity
+            Vy -= G * DT;
+            worldY += (Vy + G * DT / 2) * DT; // Integrate velocity, or simply use V_avg * DT
+
+            // Check if projectile hit the ground (y <= 0)
+            if (worldY < 0) {
+                worldY = 0; // Snap to ground
+                simRunning = false;
+                cancelAnimationFrame(animationFrameId);
+                startButton.textContent = 'Finished';
+                startButton.disabled = true;
+            }
+            
+            time += DT;
+        }
+
+        /** Draws the current state to the canvas */
+        function draw() {
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // --- Draw Ground (x-axis) ---
+            ctx.strokeStyle = '#64748B'; // Slate 500
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(0, toCanvasY(0));
+            ctx.lineTo(canvas.width, toCanvasY(0));
+            ctx.stroke();
+
+            // --- Draw Initial Launch Point ---
+            ctx.fillStyle = '#C084FC'; // Purple 400
+            ctx.beginPath();
+            ctx.arc(toCanvasX(0), toCanvasY(initialHeight), PROJECTILE_RADIUS * 1.5, 0, 2 * Math.PI);
+            ctx.fill();
+
+            // --- Draw Projectile ---
+            ctx.fillStyle = '#38BDF8'; // Sky 400
+            ctx.beginPath();
+            ctx.arc(toCanvasX(worldX), toCanvasY(worldY), PROJECTILE_RADIUS, 0, 2 * Math.PI);
+            ctx.fill();
+
+            // --- Draw Velocity Components (Vectors) ---
+            const V_SCALE = 5; // Scaling factor for velocity vector visualization
+            const currentX = toCanvasX(worldX);
+            const currentY = toCanvasY(worldY);
+
+            ctx.lineWidth = 3;
+
+            // 1. Horizontal Vector (Vx) - Red
+            ctx.strokeStyle = '#F87171';
+            ctx.beginPath();
+            ctx.moveTo(currentX, currentY);
+            ctx.lineTo(currentX + Vx * V_SCALE, currentY);
+            ctx.stroke();
+
+            // 2. Vertical Vector (Vy) - Green
+            ctx.strokeStyle = '#4ADE80';
+            ctx.beginPath();
+            ctx.moveTo(currentX, currentY);
+            ctx.lineTo(currentX, currentY - Vy * V_SCALE); // Canvas Y is inverted
+            ctx.stroke();
+
+            // 3. Resultant Vector (V) - Yellow
+            ctx.strokeStyle = '#FACC15';
+            ctx.beginPath();
+            ctx.moveTo(currentX, currentY);
+            ctx.lineTo(currentX + Vx * V_SCALE, currentY - Vy * V_SCALE);
+            ctx.stroke();
+            
+            // Label for time
+            ctx.fillStyle = '#E2E8F0';
+            ctx.font = '16px Inter, sans-serif';
+            ctx.textAlign = 'left';
+            ctx.fillText(`Time: ${time.toFixed(2)} s`, 10, 30);
+            ctx.fillText(`Altitude: ${worldY.toFixed(2)} m`, 10, 50);
+
+            // Request next frame if running
+            if (simRunning) {
+                animationFrameId = requestAnimationFrame(gameLoop);
+            }
+        }
+
+        /** Updates the data display section */
+        function updateDataDisplay() {
+            vxDisplay.textContent = Vx.toFixed(2);
+            vyDisplay.textContent = Vy.toFixed(2);
+        }
+
+        /** Main animation loop */
+        function gameLoop() {
+            update();
+            draw();
+            updateDataDisplay();
+        }
+
+        /** Handles the Start/Stop button click */
+        function toggleSimulation() {
+            if (!simRunning) {
+                // START
+                if (startButton.textContent === 'Finished') {
+                    // If finished, force a full reset before starting
+                    resetSimulation();
+                }
+                
+                simRunning = true;
+                startButton.textContent = 'Stop Simulation';
+                startButton.classList.remove('bg-indigo-600', 'hover:bg-indigo-700');
+                startButton.classList.add('bg-red-600', 'hover:bg-red-700');
+                
+                // Disable inputs during simulation
+                speedInput.disabled = true;
+                angleInput.disabled = true;
+                heightInput.disabled = true;
+
+                // Start the loop
+                gameLoop();
+            } else {
+                // STOP
+                simRunning = false;
+                cancelAnimationFrame(animationFrameId);
+                startButton.textContent = 'Continue';
+                startButton.classList.remove('bg-red-600', 'hover:bg-red-700');
+                startButton.classList.add('bg-indigo-600', 'hover:bg-indigo-700');
+            }
+        }
+
+        // --- Setup and Event Handlers ---
+
+        function setup() {
+            canvas = document.getElementById('motionCanvas');
+            ctx = canvas.getContext('2d');
+
+            // Handle canvas resizing for responsiveness
+            const resizeCanvas = () => {
+                const container = canvas.parentElement;
+                // Set canvas size dynamically while maintaining aspect ratio (e.g., 16:9)
+                canvas.width = container.clientWidth;
+                canvas.height = Math.round(container.clientWidth * 0.5625); // 16:9 ratio (9/16)
+                resetSimulation(); // Redraw on resize
+            };
+            
+            // Set initial size
+            resizeCanvas();
+            window.addEventListener('resize', resizeCanvas);
+
+            // Event listeners for controls
+            startButton.addEventListener('click', toggleSimulation);
+            resetButton.addEventListener('click', resetSimulation);
+            
+            // Recalculate and redraw when inputs change if not running
+            const inputElements = [speedInput, angleInput, heightInput];
+            inputElements.forEach(input => {
+                input.addEventListener('input', () => {
+                    if (!simRunning) {
+                        resetSimulation();
+                    }
+                });
+            });
+
+            // Initial setup draw
+            resetSimulation();
+        }
+
+        window.onload = setup;
+    </script>
+</body>
+</html>
